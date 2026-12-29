@@ -1,0 +1,193 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Barlow Condensed', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #1A1E24;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(120, 126, 134, 0.2), transparent 65%),
+      repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    color: #F1F5F9;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-avionics {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Tactile cockpit key press feedback */
+.cockpit-key {
+  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cockpit-key:active {
+  transform: scale(0.96);
+}
+
+/* Powder-coated slate-taupe TBM 850 panel surface (contrasts against anodized black avionics) */
+.tbm-plate {
+  background-color: #2B3038;
+  background-image:
+    linear-gradient(180deg, rgba(255, 248, 238, 0.055) 0%, rgba(0, 0, 0, 0.2) 100%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.52),
+    0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* Recessed avionics glass window */
+.tbm-glass {
+  background-color: #050709;
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Authentic gas-discharge amber / emerald / red glow */
+.led-amber {
+  color: #FFB020;
+  text-shadow: 0 0 8px rgba(255, 176, 32, 0.55);
+}
+
+.led-emerald {
+  color: #34F5A4;
+  text-shadow: 0 0 8px rgba(52, 245, 164, 0.5);
+}
+
+.led-red {
+  color: #FF4D4F;
+  text-shadow: 0 0 10px rgba(255, 77, 79, 0.65);
+}
+
+.led-gas-orange {
+  color: #FF7B1C;
+  text-shadow: 0 0 10px rgba(255, 110, 20, 0.72);
+}
+
+/* Realistic chrome bat-handle toggle */
+.tbm-bat-metal {
+  background: linear-gradient(
+    90deg,
+    #475569 0%,
+    #cbd5e1 28%,
+    #f8fafc 46%,
+    #94a3b8 68%,
+    #334155 100%
+  );
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.65),
+    0 4px 8px rgba(0, 0, 0, 0.75);
+}
+
+/* Physical red flip safety cover */
+.tbm-safety-guard {
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.92) 0%, rgba(153, 27, 27, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 180, 180, 0.5),
+    0 4px 10px rgba(0, 0, 0, 0.65);
+}
+
+/* Fluted avionics rotary knob ring */
+.tbm-knob-knurl {
+  background:
+    repeating-conic-gradient(
+      from 0deg,
+      #1e293b 0deg 10deg,
+      #334155 10deg 20deg
+    );
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    0 5px 12px rgba(0, 0, 0, 0.7);
+}
+
+@keyframes cockpit-zoom-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-cockpit-zoom {
+  animation: cockpit-zoom-in 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tile-pulse-red {
+  0%, 100% {
+    border-color: rgba(239, 68, 68, 0.95);
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.4), 0 0 18px rgba(239, 68, 68, 0.38);
+  }
+  50% {
+    border-color: rgba(239, 68, 68, 0.4);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0), 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+}
+
+@keyframes tile-pulse-amber {
+  0%, 100% {
+    border-color: rgba(245, 158, 11, 0.95);
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35), 0 0 16px rgba(245, 158, 11, 0.32);
+  }
+  50% {
+    border-color: rgba(245, 158, 11, 0.35);
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0), 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.tbm-tile-alert-red {
+  animation: tile-pulse-red 1.2s ease-in-out infinite;
+}
+
+.tbm-tile-alert-amber {
+  animation: tile-pulse-amber 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-key:active {
+    transform: none;
+  }
+  .animate-cockpit-zoom,
+  .tbm-tile-alert-red,
+  .tbm-tile-alert-amber {
+    animation: none;
+  }
+}

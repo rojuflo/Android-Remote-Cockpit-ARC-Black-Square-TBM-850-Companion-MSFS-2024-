@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0C0F14"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#1E293B" stroke-width="4"/>
+  <!-- Artificial Horizon Sky/Ground -->
+  <clipPath id="horizonClip">
+    <circle cx="256" cy="256" r="156"/>
+  </clipPath>
+  <g clip-path="url(#horizonClip)">
+    <rect x="100" y="100" width="312" height="156" fill="#0F2942"/>
+    <rect x="100" y="256" width="312" height="156" fill="#2A1D12"/>
+    <line x1="100" y1="256" x2="412" y2="256" stroke="#38BDF8" stroke-width="5"/>
+    <!-- Pitch ladder -->
+    <line x1="216" y1="212" x2="296" y2="212" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
+    <line x1="232" y1="172" x2="280" y2="172" stroke="#64748B" stroke-width="3" stroke-linecap="round"/>
+    <line x1="216" y1="300" x2="296" y2="300" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="156" stroke="#334155" stroke-width="6"/>
+  <!-- Aircraft Datum Wings -->
+  <path d="M138 256H204L224 276" stroke="#F59E0B" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M374 256H308L288 276" stroke="#F59E0B" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="256" cy="256" r="12" fill="#F59E0B"/>
+</svg>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr" class="dark" style="background-color:#0C0F14">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <title>Android Remote Cockpit — BLKSQ TBM 850</title>
+    <meta name="description" content="Compagnon de cockpit mobile Android pour piloter Microsoft Flight Simulator 2024 sur PC via SimConnect." />
+    <meta property="og:title" content="Android Remote Cockpit — BLKSQ TBM 850" />
+    <meta property="og:description" content="Compagnon de cockpit mobile Android pour piloter Microsoft Flight Simulator 2024 sur PC via SimConnect." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0C0F14" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ARC" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        var resetAndReload = function () {
+          try {
+            var now = Date.now();
+            var last = Number(sessionStorage.getItem('arc_boot_recover') || '0');
+            if (now - last < 10000) return false;
+            sessionStorage.setItem('arc_boot_recover', String(now));
+          } catch (e) {}
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+            if ('caches' in window) {
+              tasks.push(
+                window.caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+                })
+              );
+            }
+          } catch (e) {}
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+          return true;
+        };
+
+        window.addEventListener(
+          'error',
+          function (ev) {
+            var t = ev && ev.target;
+            if (!t || (t.tagName !== 'SCRIPT' && t.tagName !== 'LINK')) return;
+            var url = t.src || t.href || '';
+            if (!url || url.indexOf(window.location.origin) === 0 || url.charAt(0) === '/') {
+              resetAndReload();
+            }
+          },
+          true
+        );
+
+        window.addEventListener('vite:preloadError', function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          resetAndReload();
+        });
+
+        window.setTimeout(function () {
+          if (window.__ARC_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#0C0F14;color:#F1F5F9;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;text-align:center;gap:12px">' +
+            '<div style="font-size:18px;font-weight:700;color:#FBBF24">Chargement bloqué</div>' +
+            '<div style="max-width:420px;font-size:13px;color:#CBD5E1">Un cache obsolète ou une coupure réseau empêche l’ouverture du cockpit.</div>' +
+            '<button id="arc-force-reload" type="button" style="margin-top:8px;padding:10px 18px;border-radius:8px;border:1px solid rgba(251,191,36,0.6);background:rgba(251,191,36,0.15);color:#FDE68A;font-weight:600;cursor:pointer">Vider le cache et recharger</button>' +
+            '</div>';
+          var btn = document.getElementById('arc-force-reload');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              try { sessionStorage.removeItem('arc_boot_recover'); } catch (e) {}
+              if (!resetAndReload()) window.location.reload();
+            });
+          }
+        }, 6000);
+      })();
+    </script>
+  </head>
+  <body class="bg-[#0C0F14] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200" style="background-color:#0C0F14;color:#F1F5F9">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

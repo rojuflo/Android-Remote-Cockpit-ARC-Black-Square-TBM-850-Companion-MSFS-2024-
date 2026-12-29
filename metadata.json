@@ -1,0 +1,6 @@
+{
+  "name": "Android Remote Cockpit",
+  "description": "Compagnon de cockpit mobile Android pour piloter Microsoft Flight Simulator 2024 sur PC via SimConnect.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
