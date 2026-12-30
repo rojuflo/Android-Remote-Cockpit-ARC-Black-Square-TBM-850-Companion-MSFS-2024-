@@ -476,13 +476,23 @@ function wrapHeading(deg: number) {
 }
 
 function loadConfig(): ConnectionConfig {
+  let saved: Partial<ConnectionConfig> = {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_CONFIG;
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    if (raw) saved = JSON.parse(raw);
   } catch {
-    return DEFAULT_CONFIG;
+    // ignore storage errors
   }
+  const merged = { ...DEFAULT_CONFIG, ...saved };
+  if (typeof window !== 'undefined' && (window.location.port === '8765' || window.location.port === '8766')) {
+    return {
+      ...merged,
+      host: window.location.hostname,
+      port: Number(window.location.port),
+      useSecureWs: window.location.protocol === 'https:',
+    };
+  }
+  return merged;
 }
 
 const BARO_UNIT_STORAGE_KEY = 'tbm850_baro_unit_inhg';
@@ -890,7 +900,7 @@ export function useSimConnection(lang: UiLang = 'fr') {
         const batteryAmps = genOnline || gpuOnline ? Math.round(8 + (prev.deice.pitot1 ? 6 : 0) + (prev.deice.pitot2Stall ? 6 : 0) + (prev.deice.windshieldL ? 8 : 0)) : hasSource ? -28 : 0;
 
         // Cabin pressurization & temp
-        const cabinTempTarget = 15 + (prev.cabin.cabinTempKnob / 20) * 10;
+        const cabinTempTarget = ((60 + prev.cabin.cabinTempKnob - 32) * 5) / 9;
         const cabinTempC = Number((prev.cabin.cabinTempC + (cabinTempTarget - prev.cabin.cabinTempC) * 0.025).toFixed(1));
         const bleedActive = hasEnginePower && prev.cabin.bleedAir > 0 && !prev.cabin.dumpActive;
         const targetCabAlt = bleedActive ? prev.cabin.pressurizationGoal : nextAlt;
@@ -1360,8 +1370,8 @@ export function useSimConnection(lang: UiLang = 'fr') {
           setErrorMessage(
             trLang(
               langRef.current,
-              `Impossible de joindre ws://${host}:${port}. Vérifiez sur le PC que tbm850_bridge.py v3.12 est actif (port ${port}), et sur la tablette que Chrome autorise « Contenu non sécurisé » pour ce site (Paramètres du site → Contenu non sécurisé → Autoriser).`,
-              `Unable to reach ws://${host}:${port}. On the PC, verify tbm850_bridge.py v3.12 is running (port ${port}), and on the tablet allow "Insecure content" in Chrome (Site settings → Insecure content → Allow).`
+              `Impossible de joindre ws://${host}:${port}. Vérifiez sur le PC que tbm850_bridge.py v3.13 est actif (port ${port}), et sur la tablette que Chrome autorise « Contenu non sécurisé » pour ce site (Paramètres du site → Contenu non sécurisé → Autoriser).`,
+              `Unable to reach ws://${host}:${port}. On the PC, verify tbm850_bridge.py v3.13 is running (port ${port}), and on the tablet allow "Insecure content" in Chrome (Site settings → Insecure content → Allow).`
             )
           );
           return;
@@ -1399,8 +1409,8 @@ export function useSimConnection(lang: UiLang = 'fr') {
             setErrorMessage(
               trLang(
                 langRef.current,
-                `Impossible de joindre https://${host}:${port} depuis la tablette. Vérifiez : 1) que l'IP saisie (${host}) correspond exactement à celle affichée dans la fenêtre noire du PC, 2) que le PC et la tablette sont sur le même Wi-Fi, 3) que Lancer_Bridge_TBM850.bat (v3.12) tourne sur le PC (Pare-feu port ${port}) et 4) que vous avez ouvert https://${host}:${port} dans ce navigateur.`,
-                `Unable to reach https://${host}:${port} from the tablet. Check: 1) entered IP (${host}) matches the one shown in the PC console window, 2) PC and tablet are on the same Wi-Fi, 3) Lancer_Bridge_TBM850.bat (v3.12) is running on the PC (Firewall port ${port}), and 4) you opened https://${host}:${port} in this browser.`
+                `Impossible de joindre https://${host}:${port} depuis la tablette. Vérifiez : 1) que l'IP saisie (${host}) correspond exactement à celle affichée dans la fenêtre noire du PC, 2) que le PC et la tablette sont sur le même Wi-Fi, 3) que Lancer_Bridge_TBM850.bat (v3.13) tourne sur le PC (Pare-feu port ${port}) et 4) que vous avez ouvert https://${host}:${port} dans ce navigateur.`,
+                `Unable to reach https://${host}:${port} from the tablet. Check: 1) entered IP (${host}) matches the one shown in the PC console window, 2) PC and tablet are on the same Wi-Fi, 3) Lancer_Bridge_TBM850.bat (v3.13) is running on the PC (Firewall port ${port}), and 4) you opened https://${host}:${port} in this browser.`
               )
             );
           });
@@ -1420,21 +1430,25 @@ export function useSimConnection(lang: UiLang = 'fr') {
 
   const autoRetriedOnFocusRef = useRef(false);
 
-  // Auto-connect when returning from the bridge certificate approval page (?autoconnect=1)
+  // Auto-connect when served directly by the local PC bridge (ports 8765/8766) or returning from certificate approval (?autoconnect=1)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get('autoconnect') !== '1') return;
-    url.searchParams.delete('autoconnect');
-    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    const isLocalBridgeOrigin = window.location.port === '8765' || window.location.port === '8766';
+    const hasAutoConnect = url.searchParams.get('autoconnect') === '1';
+    if (!isLocalBridgeOrigin && !hasAutoConnect) return;
+    if (hasAutoConnect) {
+      url.searchParams.delete('autoconnect');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
     if (window.location.protocol === 'https:' && !config.useSecureWs) {
       updateConfig({ useSecureWs: true });
     }
     const t = window.setTimeout(() => {
       connectWebSocket();
-    }, 150);
+    }, 200);
     return () => window.clearTimeout(t);
-    // Run once on mount when returning from certificate approval
+    // Run once on mount when opened from the local bridge or returning from certificate approval
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2503,7 +2517,7 @@ export function useSimConnection(lang: UiLang = 'fr') {
               cabin: {
                 ...prev.cabin,
                 cabinTempKnob: nextKnob,
-                cabinTempC: Number((15 + nextKnob * 0.5).toFixed(1)),
+                cabinTempC: Number((((60 + nextKnob - 32) * 5) / 9).toFixed(1)),
               },
             };
           }

@@ -82,8 +82,8 @@ export const AndroidInstallGuide: React.FC = () => {
         );
       case 'no_cache':
         return tr(
-          'Aucune version enregistrée hors-ligne (ouvrez l’application depuis Chrome avec Internet).',
-          'No offline version saved yet (open the app in Chrome while online).',
+          'Aucune version enregistrée hors-ligne (ouvrez https://<IP_PC>:8765 dans Chrome sur votre Wi-Fi local).',
+          'No offline version saved yet (open https://<PC_IP>:8765 in Chrome over your local Wi-Fi).',
         );
       case 'new_version':
         return tr(
@@ -97,8 +97,8 @@ export const AndroidInstallGuide: React.FC = () => {
         );
       case 'check_error':
         return tr(
-          'Impossible de vérifier maintenant (vérifiez votre connexion Internet).',
-          'Unable to check right now (check your Internet connection).',
+          'Impossible de vérifier maintenant (vérifiez que le script PC est actif sur le Wi-Fi local).',
+          'Unable to check right now (verify the PC script is running on your local Wi-Fi).',
         );
       case 'clearing':
         return tr('Actualisation de l’application en cours...', 'Refreshing application...');

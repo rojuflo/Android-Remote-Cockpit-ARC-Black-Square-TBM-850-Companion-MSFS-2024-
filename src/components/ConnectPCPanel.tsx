@@ -79,6 +79,11 @@ export const ConnectPCPanel: React.FC<ConnectPCPanelProps> = ({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [subTab, setSubTab] = useState<'connect' | 'tutorial' | 'android'>('connect');
   const ipInputRef = useRef<HTMLInputElement>(null);
+  const isLocalBridge =
+    typeof window !== 'undefined' &&
+    (window.location.port === '8765' || window.location.port === '8766');
+  const isLocalHttps =
+    isLocalBridge && typeof window !== 'undefined' && window.location.protocol === 'https:';
 
   const handleFocusIp = () => {
     setSubTab('connect');
@@ -118,43 +123,89 @@ export const ConnectPCPanel: React.FC<ConnectPCPanelProps> = ({
       {/* 3-step quick overview distinguishing PC vs Tablet */}
       <section className="rounded-2xl border border-amber-500/30 bg-[#151A22] p-3.5 space-y-2.5">
         <div className="text-xs font-semibold text-amber-300 uppercase tracking-wider font-mono-avionics">
-          {tr('Méthode complète en 3 étapes (qui fait quoi ?)', 'Complete 3-step workflow (who does what?)')}
+          {isLocalBridge
+            ? tr('Mode autonome local actif (servi par votre PC)', 'Standalone local mode active (served by your PC)')
+            : tr('Méthode complète en 3 étapes (qui fait quoi ?)', 'Complete 3-step workflow (who does what?)')}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs leading-snug">
-          <div className="rounded-xl border border-sky-500/30 bg-[#0C0F14] p-2.5 space-y-1">
-            <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
-              {tr('1 · SUR LE PC WINDOWS', '1 · ON WINDOWS PC')}
+        {isLocalBridge ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs leading-snug">
+            <div className="rounded-xl border border-sky-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                {tr('1 · SERVEUR LOCAL PC', '1 · LOCAL PC SERVER')}
+              </div>
+              <p className="text-slate-300">
+                <span className="font-mono-avionics text-amber-300">Lancer_Bridge_TBM850.bat</span>{' '}
+                {tr(
+                  'diffuse déjà cette interface depuis le dossier web/ et relie MSFS 2024 en Wi-Fi local.',
+                  'already serves this interface from the web/ folder and bridges MSFS 2024 over local Wi-Fi.',
+                )}
+              </p>
             </div>
-            <p className="text-slate-300">
-              {tr('Téléchargez les 2 fichiers ', 'Download both ')}
-              <span className="text-slate-100 font-semibold">v3.12</span>
-              {tr(' ci-dessous dans un même dossier sur le PC et lancez ', ' files below into the same PC folder and run ')}
-              <span className="font-mono-avionics text-amber-300">Lancer_Bridge_TBM850.bat</span>.
-            </p>
-          </div>
-          <div className="rounded-xl border border-emerald-500/30 bg-[#0C0F14] p-2.5 space-y-1">
-            <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              {tr('2 · SUR LA TABLETTE (1re fois)', '2 · ON TABLET (first time)')}
+            <div className="rounded-xl border border-emerald-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {tr('2 · CONNEXION AUTOMATIQUE', '2 · AUTO CONNECTION')}
+              </div>
+              <p className="text-slate-300">
+                {tr(
+                  'L’adresse IP et le port de votre PC sont préremplis ci-dessous. L’application se connecte automatiquement dès que le pont est actif.',
+                  'Your PC IP and port are pre-filled below. The app connects automatically while the bridge is running.',
+                )}
+              </p>
             </div>
-            <p className="text-slate-300">
-              {tr('Tapez l’IP affichée dans la fenêtre noire du PC, touchez ', 'Enter the IP shown in the PC console window, tap ')}
-              <span className="text-emerald-200 font-semibold">{tr('Autoriser certificat', 'Allow certificate')}</span>{' '}
-              (<em>{tr('Avancé → Continuer', 'Advanced → Proceed')}</em>), {tr('puis revenez ici.', 'then return here.')}
-            </p>
-          </div>
-          <div className="rounded-xl border border-amber-500/30 bg-[#0C0F14] p-2.5 space-y-1">
-            <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-              {tr('3 · SUR LA TABLETTE (Connexion)', '3 · ON TABLET (Connect)')}
+            <div className="rounded-xl border border-amber-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                {tr('3 · ICÔNE ANDROID (OPTIONNEL)', '3 · ANDROID ICON (OPTIONAL)')}
+              </div>
+              <p className="text-slate-300">
+                {isLocalHttps
+                  ? tr(
+                      'Dans Chrome, ouvrez le menu (⋮) puis « Ajouter à l’écran d’accueil » pour lancer ARC en plein écran.',
+                      'In Chrome, open the menu (⋮) and tap "Add to Home screen" to launch ARC fullscreen.',
+                    )
+                  : tr(
+                      'Pour installer l’icône plein écran, ouvrez https://' + config.host + ':8765, validez le certificat local une fois, puis menu Chrome → Ajouter à l’écran d’accueil.',
+                      'To install the fullscreen icon, open https://' + config.host + ':8765, accept the local certificate once, then Chrome menu → Add to Home screen.',
+                    )}
+              </p>
             </div>
-            <p className="text-slate-300">
-              {tr('Appuyez sur ', 'Tap ')}
-              <span className="text-amber-300 font-semibold">{tr('Connecter au TBM 850', 'Connect to TBM 850')}</span>.{' '}
-              {tr('Si Chrome bloque encore ', 'If Chrome still blocks ')}
-              <span className="font-mono-avionics">wss://</span>, {tr('utilisez ', 'use ')}{' '}
-              <span className="font-mono-avionics text-amber-200">{tr('ws:// (port 8766)', 'ws:// (port 8766)')}</span>.
-            </p>
           </div>
-        </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs leading-snug">
+            <div className="rounded-xl border border-sky-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                {tr('1 · SUR LE PC WINDOWS', '1 · ON WINDOWS PC')}
+              </div>
+              <p className="text-slate-300">
+                {tr('Téléchargez les 2 fichiers ', 'Download both ')}
+                <span className="text-slate-100 font-semibold">v3.13</span>
+                {tr(' ci-dessous dans un même dossier sur le PC et lancez ', ' files below into the same PC folder and run ')}
+                <span className="font-mono-avionics text-amber-300">Lancer_Bridge_TBM850.bat</span>.
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {tr('2 · SUR LA TABLETTE (1re fois)', '2 · ON TABLET (first time)')}
+              </div>
+              <p className="text-slate-300">
+                {tr('Tapez l’IP affichée dans la fenêtre noire du PC, touchez ', 'Enter the IP shown in the PC console window, tap ')}
+                <span className="text-emerald-200 font-semibold">{tr('Autoriser certificat', 'Allow certificate')}</span>{' '}
+                (<em>{tr('Avancé → Continuer', 'Advanced → Proceed')}</em>), {tr('puis revenez ici.', 'then return here.')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-500/30 bg-[#0C0F14] p-2.5 space-y-1">
+              <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-mono-avionics font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                {tr('3 · SUR LA TABLETTE (Connexion)', '3 · ON TABLET (Connect)')}
+              </div>
+              <p className="text-slate-300">
+                {tr('Appuyez sur ', 'Tap ')}
+                <span className="text-amber-300 font-semibold">{tr('Connecter au TBM 850', 'Connect to TBM 850')}</span>.{' '}
+                {tr('Si Chrome bloque encore ', 'If Chrome still blocks ')}
+                <span className="font-mono-avionics">wss://</span>, {tr('utilisez ', 'use ')}{' '}
+                <span className="font-mono-avionics text-amber-200">{tr('ws:// (port 8766)', 'ws:// (port 8766)')}</span>.
+              </p>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Tablet -> PC WebSocket Connection */}
@@ -302,7 +353,14 @@ export const ConnectPCPanel: React.FC<ConnectPCPanelProps> = ({
             const certHref = currentOrigin
               ? `https://${host}:${config.port}/?return=${encodeURIComponent(currentOrigin)}`
               : `https://${host}:${config.port}/`;
-            return (
+            return isLocalHttps ? (
+              <div className="text-[11px] text-emerald-300 leading-snug pt-1 border-t border-slate-800/80">
+                {tr(
+                  'Certificat local déjà accepté sur cette page HTTPS : la connexion sécurisée wss:// est active.',
+                  'Local certificate already accepted on this HTTPS page: secure wss:// connection is ready.',
+                )}
+              </div>
+            ) : (
               <div className="text-[11px] text-slate-300 leading-snug flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
                 <span>
                   <strong className="text-emerald-300">{tr('Sur la tablette (1re fois) :', 'On tablet (first time):')}</strong>{' '}
@@ -333,7 +391,7 @@ export const ConnectPCPanel: React.FC<ConnectPCPanelProps> = ({
             <div className="text-[11px] text-amber-200 leading-snug pt-1 border-t border-slate-800/80 space-y-1">
               <div>
                 <strong>{tr(`Mode secours sans certificat (port ${config.port}) :`, `Fallback mode without certificate (port ${config.port}):`)}</strong>{' '}
-                {tr('le bridge v3.12 écoute aussi en ', 'the v3.12 bridge also listens on ')}{' '}
+                {tr('le bridge v3.13 écoute aussi en ', 'the v3.13 bridge also listens on ')}{' '}
                 <span className="font-mono-avionics">ws://</span> {tr('sur le port ', 'on port ')}{' '}
                 <span className="font-mono-avionics">8766</span>.
               </div>
@@ -445,23 +503,37 @@ export const ConnectPCPanel: React.FC<ConnectPCPanelProps> = ({
               {tr('MANIP SUR LE PC WINDOWS (MSFS 2024)', 'STEP ON WINDOWS PC (MSFS 2024)')}
             </span>
             <h3 className="text-sm font-semibold text-slate-100">
-              {tr('Pont Bridge v3.12 (SimConnect complet + Télémétrie PFD/Annunciator)', 'Bridge v3.12 (Full SimConnect + PFD/Annunciator Telemetry)')}
+              {tr('Pont Bridge v3.13 (SimConnect complet + Télémétrie PFD/Annunciator)', 'Bridge v3.13 (Full SimConnect + PFD/Annunciator Telemetry)')}
             </h3>
           </div>
           <span className="font-mono-avionics text-[11px] text-amber-300 font-bold">
-            VERSION v3.12
+            VERSION v3.13
           </span>
         </div>
         <p className="text-xs text-slate-400 leading-relaxed">
-          <strong className="text-slate-200">{tr('À télécharger uniquement sur le PC Windows', 'Download only on the Windows PC')}</strong>{' '}
-          {tr('(dans un même dossier, ex. ', '(into the same folder, e.g. ')}
-          <span className="font-mono-avionics text-slate-300">{tr('Bureau\\ARC TBM850', 'Desktop\\ARC TBM850')}</span>
-          {tr(' — inutile sur la tablette). Le fichier ', ' — not needed on the tablet). The ')}
-          <span className="font-mono-avionics text-amber-300">.bat</span>{' '}
-          {tr('nettoie les blocages pare-feu sur ', 'clears firewall rules for ')}
-          <span className="font-mono-avionics text-slate-300">python.exe</span>, {tr('ouvre les ports ', 'opens ports ')}{' '}
-          <strong className="text-slate-200">8765 (WSS)</strong> {tr('et ', 'and ')}
-          <strong className="text-slate-200">8766 (WS)</strong> {tr('et lance le pont.', 'and launches the bridge.')}
+          {isLocalBridge ? (
+            <>
+              <strong className="text-slate-200">
+                {tr('Déjà inclus dans votre archive locale.', 'Already included in your local archive.')}
+              </strong>{' '}
+              {tr(
+                'Conservez tbm850_bridge.py, Lancer_Bridge_TBM850.bat et le dossier web/ ensemble dans le même dossier sur votre PC Windows.',
+                'Keep tbm850_bridge.py, Lancer_Bridge_TBM850.bat, and the web/ folder together in the same folder on your Windows PC.',
+              )}
+            </>
+          ) : (
+            <>
+              <strong className="text-slate-200">{tr('À télécharger uniquement sur le PC Windows', 'Download only on the Windows PC')}</strong>{' '}
+              {tr('(dans un même dossier, ex. ', '(into the same folder, e.g. ')}
+              <span className="font-mono-avionics text-slate-300">{tr('Bureau\\ARC TBM850', 'Desktop\\ARC TBM850')}</span>
+              {tr(' — inutile sur la tablette). Le fichier ', ' — not needed on the tablet). The ')}
+              <span className="font-mono-avionics text-amber-300">.bat</span>{' '}
+              {tr('nettoie les blocages pare-feu sur ', 'clears firewall rules for ')}
+              <span className="font-mono-avionics text-slate-300">python.exe</span>, {tr('ouvre les ports ', 'opens ports ')}{' '}
+              <strong className="text-slate-200">8765 (WSS)</strong> {tr('et ', 'and ')}
+              <strong className="text-slate-200">8766 (WS)</strong> {tr('et lance le pont.', 'and launches the bridge.')}
+            </>
+          )}
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

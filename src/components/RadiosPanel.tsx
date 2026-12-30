@@ -466,11 +466,11 @@ const RadiosPanelInner: React.FC<RadiosPanelProps> = ({
                   min={0}
                   max={20}
                   accent="emerald"
-                  stepHint="0.5°C"
+                  stepHint="1°F"
                   leftHint="-"
                   rightHint="+"
                   ariaLabel={tr('Température cabine proportionnelle', 'Proportional cabin temperature')}
-                  stepBadge={(d) => `${d > 0 ? '+' : '-'}0.5°`}
+                  stepBadge={(d) => `${d > 0 ? '+' : '-'}1°F`}
                   extraControl={
                     <button
                       type="button"
@@ -491,12 +491,14 @@ const RadiosPanelInner: React.FC<RadiosPanelProps> = ({
                   onStep={(dir) => {
                     const next = clampVal(cabinRef.current.cabinTempKnob + dir, 0, 20);
                     if (next === cabinRef.current.cabinTempKnob) return;
+                    const targetF = 60 + next;
+                    const targetC = ((targetF - 32) * 5) / 9;
                     cabinRef.current = { ...cabinRef.current, cabinTempKnob: next };
                     sendCommand({
                       action: 'CABIN_TEMP',
                       value: next,
-                      rpn: `${next} (>L:var_CabinTemperatureKnob)`,
-                      label: `Temp Cabine ${(15 + next * 0.5).toFixed(1)}°C`,
+                      rpn: `${targetF} (>L:var_CabinTemperatureKnob)`,
+                      label: `Temp Cabine ${cabin.cabinTempFahrenheit ? `${targetF}°F` : `${targetC.toFixed(1)}°C`}`,
                     });
                   }}
                   keypad={{
@@ -504,31 +506,35 @@ const RadiosPanelInner: React.FC<RadiosPanelProps> = ({
                     keypadValue: cabin.cabinTempFahrenheit
                       ? Math.round(cabin.cabinTempC * 1.8 + 32)
                       : Number(cabin.cabinTempC.toFixed(1)),
-                    keypadMin: cabin.cabinTempFahrenheit ? 59 : 15,
-                    keypadMax: cabin.cabinTempFahrenheit ? 77 : 25,
+                    keypadMin: cabin.cabinTempFahrenheit ? 60 : 15.6,
+                    keypadMax: cabin.cabinTempFahrenheit ? 80 : 26.7,
                     keypadUnit: cabin.cabinTempFahrenheit ? '°F' : '°C',
                     decimals: cabin.cabinTempFahrenheit ? 0 : 1,
                     fineStepLabel: cabin.cabinTempFahrenheit ? '1°F' : '0.5°',
-                    fastStepLabel: cabin.cabinTempFahrenheit ? '3°F' : '2.0°',
+                    fastStepLabel: cabin.cabinTempFahrenheit ? '4°F' : '2.2°',
                     onFastStep: (dir) => {
                       const next = clampVal(cabinRef.current.cabinTempKnob + dir * 4, 0, 20);
+                      const targetF = 60 + next;
+                      const targetC = ((targetF - 32) * 5) / 9;
                       cabinRef.current = { ...cabinRef.current, cabinTempKnob: next };
                       sendCommand({
                         action: 'CABIN_TEMP',
                         value: next,
-                        rpn: `${next} (>L:var_CabinTemperatureKnob)`,
-                        label: `Temp Cabine ${(15 + next * 0.5).toFixed(1)}°C`,
+                        rpn: `${targetF} (>L:var_CabinTemperatureKnob)`,
+                        label: `Temp Cabine ${cabin.cabinTempFahrenheit ? `${targetF}°F` : `${targetC.toFixed(1)}°C`}`,
                       });
                     },
                     onDirectSet: (val) => {
-                      const tempC = cabin.cabinTempFahrenheit ? (val - 32) / 1.8 : val;
-                      const next = clampVal(Math.round((tempC - 15) * 2), 0, 20);
+                      const tempF = cabin.cabinTempFahrenheit ? val : val * 1.8 + 32;
+                      const next = clampVal(Math.round(tempF - 60), 0, 20);
+                      const targetF = 60 + next;
+                      const targetC = ((targetF - 32) * 5) / 9;
                       cabinRef.current = { ...cabinRef.current, cabinTempKnob: next };
                       sendCommand({
                         action: 'CABIN_TEMP',
                         value: next,
-                        rpn: `${next} (>L:var_CabinTemperatureKnob)`,
-                        label: `Temp Cabine ${(15 + next * 0.5).toFixed(1)}°C`,
+                        rpn: `${targetF} (>L:var_CabinTemperatureKnob)`,
+                        label: `Temp Cabine ${cabin.cabinTempFahrenheit ? `${targetF}°F` : `${targetC.toFixed(1)}°C`}`,
                       });
                     },
                   }}

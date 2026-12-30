@@ -385,7 +385,7 @@ const PrimaryFlightStripInner: React.FC<PrimaryFlightStripProps> = ({
     {
       label: 'AUTO SEL',
       severity: 'amber',
-      active: busPowered && hasLv('var_AutoFuelSelectorSwitch') && !telemetry.engine.autoFuelSelector,
+      active: busPowered && !telemetry.engine.autoFuelSelector,
     },
     { label: 'BETA', severity: 'amber', active: busPowered && telemetry.engine.reverseThrust },
   ];
@@ -2626,7 +2626,7 @@ const PrimaryFlightStripInner: React.FC<PrimaryFlightStripProps> = ({
                             <div className="text-[10px] text-amber-300/90 leading-snug">
                               {telemetryPackets === 0
                                 ? tr('En attente des données MSFS (0 paquet reçu)...', 'Waiting for MSFS telemetry (0 packets received)...')
-                                : tr(`Télémétrie reçue (${telemetryPackets} paq.) · v3.12`, `Telemetry received (${telemetryPackets} pkt.) · v3.12`)}
+                                : tr(`Télémétrie reçue (${telemetryPackets} paq.) · v3.13`, `Telemetry received (${telemetryPackets} pkt.) · v3.13`)}
                             </div>
                           )}
                           <button

@@ -19,6 +19,7 @@ import datetime
 import ipaddress
 import json
 import math
+import mimetypes
 import os
 import queue
 import re
@@ -29,10 +30,11 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote
 from SimConnect import SimConnect, AircraftRequests, AircraftEvents
 import websockets
 
-BRIDGE_VERSION = "3.12"
+BRIDGE_VERSION = "3.13"
 POLL_INTERVAL_SEC = 0.025
 HEARTBEAT_INTERVAL_SEC = 0.50
 PORT = 8765
@@ -52,10 +54,13 @@ SIMCONNECT_RECV_ID_CLIENT_DATA = 16
 SIMCONNECT_DATATYPE_FLOAT64 = 4
 SIMCONNECT_PERIOD_VISUAL_FRAME = 2
 SIMCONNECT_DATA_REQUEST_FLAG_DEFAULT = 0
+SIMCONNECT_CLIENT_DATA_PERIOD_VISUAL_FRAME = 2
 SIMCONNECT_CLIENT_DATA_PERIOD_ON_SET = 3
 SIMCONNECT_CLIENT_DATA_FLAG_DEFAULT = 0
 FAST_DEF_ID = 700
 FAST_REQ_ID = 701
+LVAR_BLOCK_DEF_ID = 1999
+LVAR_BLOCK_REQ_ID = 1999
 LVAR_REQ_BASE = 2000
 RESP_REQ_ID = 999
 MF_RESP_REQ_ID = 998
@@ -271,11 +276,23 @@ KEY_SUMMARY_LVARS = [
     "var_AutoFuelSelectorSwitch",
     "var_MasterWarning_EM_readonly",
     "var_MasterCaution_EM_readonly",
+    "var_masterWarningLatching",
+    "var_masterCautionLatching",
+    "var_CabinTemperatureKnob",
+    "var_pressurizationGoal",
+    "BKSQ_TBM_TQ",
+    "BKSQ_TBM_ITT",
+    "BKSQ_TBM_NG",
+    "BKSQ_TBM_FUELPRESSURE",
+    "BKSQ_TBM_OILTEMPERATURE",
+    "var_correctedBusVolts",
+    "var_cabinPressurizationAltitude",
+    "var_cabinPressureDifferential",
 ]
 
 # Priorite en tete : alertes, inert sep, alimentation EFIS, elec, de-ice, cabine, utilitaires
-# Note v3.2 : les valeurs numeriques moteur/elec/pressu proviennent EXCLUSIVEMENT de SimConnect natif (FAST_VARS)
-# afin d'eliminer tout risque de decalage d'offset ou de valeur instable.
+# Note v3.13 : moteur/elec/pressu via LVars Black Square (priorite) + repli SimConnect natif automatique
+# avec bornes de securite strictes par LVar afin d'eliminer tout risque de decalage d'offset WASM.
 LVAR_WATCHLIST = [
     # Alertes & Annunciator (Black Square _readonly = etat reel du voyant)
     "var_MasterWarning_EM_readonly",
@@ -315,7 +332,7 @@ LVAR_WATCHLIST = [
     "var_EssentialBusTieCover",
     "var_EssentialBusTieSwitch",
     "var_RadioMasterSwitch",
-    # Moteur & Carburant (interrupteurs uniquement — TQ/ITT/NG/FF/FP/Oil lus en SimConnect natif)
+    # Moteur & Carburant (interrupteurs + LVars moteur reelles Black Square ajoutees en fin de liste)
     "BKSQ_StarterSwitch",
     "BKSQ_IgnitionSwitch",
     "BKSQ_ConditionLever",
@@ -356,18 +373,32 @@ LVAR_WATCHLIST = [
     "var_PilotDoorLockedLatching",
     "var_AftDoorLockedLatching",
     "EFIS_NavigationSource",
+    # Moteur PT6A-66D Black Square (prioritaires sur SimConnect natif avec bornes strictes & repli auto)
+    "BKSQ_TBM_TQ",
+    "BKSQ_TBM_ITT",
+    "BKSQ_TBM_NG",
+    "BKSQ_TBM_FuelFlow",
+    "BKSQ_TBM_FUELPRESSURE",
+    "BKSQ_TBM_OILTEMPERATURE",
+    # Electrique, Pressurisation & De-Ice Black Square (prioritaires sur SimConnect natif)
+    "var_correctedBusVolts",
+    "var_correctedBatteryLoad",
+    "var_cabinPressurizationAltitude",
+    "var_cabinPressureDifferential",
+    "var_cabinClimbRate",
+    "AirframeDeiceSwitch",
 ]
 
 # Bornes de securite strictes par LVar : bloque immediatement tout decalage d'offset memoire WASM
 LVAR_MAX_VAL = {
     "var_MasterWarning_EM_readonly": 1,
     "var_MasterCaution_EM_readonly": 1,
-    "var_masterWarningLatching": 1,
-    "var_masterCautionLatching": 1,
-    "var_AnnunciatorDim": 1,
-    "var_TerrainInhibited": 1,
+    "var_masterWarningLatching": 2,
+    "var_masterCautionLatching": 2,
+    "var_AnnunciatorDim": 2,
+    "var_TerrainInhibited": 2,
     "var_InertialSeparatorSwitch": 1,
-    "var_airframeDeice": 1,
+    "var_airframeDeice": 2,
     "DEICE_Propeller_1": 1,
     "var_windshieldHeatSwitch_L": 1,
     "var_windshieldHeatSwitch_R": 1,
@@ -408,7 +439,7 @@ LVAR_MAX_VAL = {
     "var_airconState": 2,
     "var_FanSwitch": 1,
     "var_AirFlowSelectorKnob": 100,
-    "var_CabinTemperatureKnob": 25,
+    "var_CabinTemperatureKnob": 100,
     "var_CabinTempUnitMode": 1,
     "var_PressurizationDump": 1,
     "var_PressurizationDumpCover": 1,
@@ -432,6 +463,18 @@ LVAR_MAX_VAL = {
     "var_PilotDoorLockedLatching": 2,
     "var_AftDoorLockedLatching": 2,
     "EFIS_NavigationSource": 5,
+    "BKSQ_TBM_TQ": 3000,
+    "BKSQ_TBM_ITT": 1300,
+    "BKSQ_TBM_NG": 115,
+    "BKSQ_TBM_FuelFlow": 130,
+    "BKSQ_TBM_FUELPRESSURE": 600000,
+    "BKSQ_TBM_OILTEMPERATURE": 450,
+    "var_correctedBusVolts": 45,
+    "var_correctedBatteryLoad": 300,
+    "var_cabinPressurizationAltitude": 40000,
+    "var_cabinPressureDifferential": 80000,
+    "var_cabinClimbRate": 5000,
+    "AirframeDeiceSwitch": 2,
 }
 
 LOGGED_LVARS = {
@@ -449,6 +492,7 @@ LOGGED_LVARS = {
     "var_PitotHeat_L",
     "var_PitotHeat_R",
     "var_AutoFuelSelectorSwitch",
+    "var_CabinTemperatureKnob",
     "var_pressurizationGoal",
     "var_pressurizationClimbRate",
     "var_dmeMode",
@@ -458,10 +502,22 @@ LOGGED_LVARS = {
 
 LVAR_MIN_VAL = {
     "var_pressurizationGoal": -1500,
+    "BKSQ_TBM_TQ": -500,
+    "BKSQ_TBM_ITT": -60,
+    "BKSQ_TBM_OILTEMPERATURE": -60,
+    "var_correctedBatteryLoad": -300,
+    "var_cabinPressurizationAltitude": -2000,
+    "var_cabinPressureDifferential": -1,
+    "var_cabinClimbRate": -5000,
 }
 
 LVAR_UNITS = {
     "var_pressurizationGoal": "feet",
+    "var_cabinPressurizationAltitude": "feet",
+    "var_cabinClimbRate": "feet per minute",
+    "var_cabinPressureDifferential": "psi",
+    "BKSQ_TBM_FUELPRESSURE": "psi",
+    "BKSQ_TBM_OILTEMPERATURE": "celsius",
 }
 
 NATIVE_PARAM_K_EVENTS = {
@@ -510,7 +566,7 @@ telemetry_lock = threading.Lock()
 main_loop = None
 telemetry_async_event = None
 
-CERT_OK_HTML = """<!doctype html>
+CERT_OK_HTML = r"""<!doctype html>
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
@@ -674,6 +730,52 @@ def ensure_firewall_rule():
     except Exception:
         pass
 
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+STATIC_MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".txt": "text/plain; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+}
+
+def has_local_web_app():
+    return os.path.isfile(os.path.join(WEB_DIR, "index.html"))
+
+def _resolve_web_file(clean_path):
+    if not has_local_web_app():
+        return None
+    root_real = os.path.realpath(WEB_DIR)
+    rel = unquote(str(clean_path or "/")).lstrip("/")
+    if not rel:
+        rel = "index.html"
+    candidate = os.path.realpath(os.path.join(root_real, rel))
+    if candidate != root_real and not candidate.startswith(root_real + os.sep):
+        return None
+    if os.path.isfile(candidate):
+        return candidate
+    if os.path.isdir(candidate):
+        idx = os.path.join(candidate, "index.html")
+        if os.path.isfile(idx):
+            return idx
+    if "." not in os.path.basename(rel):
+        idx = os.path.join(root_real, "index.html")
+        if os.path.isfile(idx):
+            return idx
+    return None
+
 def make_http_handler():
     def _is_ws_upgrade(headers):
         try:
@@ -687,6 +789,7 @@ def make_http_handler():
             body = json.dumps({
                 "ok": True,
                 "version": BRIDGE_VERSION,
+                "localWebApp": has_local_web_app(),
                 "wasmReady": bool(bridge.mf_ready),
                 "mfPongOk": bool(bridge.mf_pong_ok),
                 "lvarsActive": bool(bridge.lvars_ready),
@@ -695,17 +798,45 @@ def make_http_handler():
                 "clients": len(clients),
             }).encode("utf-8")
             ctype = "application/json; charset=utf-8"
+            cache_ctl = "no-store"
+            status_code = 200
+            reason = "OK"
+        elif has_local_web_app():
+            file_path = _resolve_web_file(clean_path)
+            if file_path is None:
+                body = b"Not Found"
+                ctype = "text/plain; charset=utf-8"
+                cache_ctl = "no-store"
+                status_code = 404
+                reason = "Not Found"
+            else:
+                with open(file_path, "rb") as f:
+                    body = f.read()
+                ext = os.path.splitext(file_path)[1].lower()
+                ctype = STATIC_MIME_TYPES.get(ext) or mimetypes.guess_type(file_path)[0] or "application/octet-stream"
+                base = os.path.basename(file_path).lower()
+                if base in ("index.html", "sw.js", "manifest.webmanifest", "register-sw.js"):
+                    cache_ctl = "no-store"
+                elif "/assets/" in clean_path:
+                    cache_ctl = "public, max-age=3600"
+                else:
+                    cache_ctl = "no-cache"
+                status_code = 200
+                reason = "OK"
         else:
             body = CERT_OK_HTML
             ctype = "text/html; charset=utf-8"
+            cache_ctl = "no-store"
+            status_code = 200
+            reason = "OK"
         headers = [
             ("Content-Type", ctype),
             ("Content-Length", str(len(body))),
             ("Access-Control-Allow-Origin", "*"),
-            ("Cache-Control", "no-store"),
+            ("Cache-Control", cache_ctl),
             ("Connection", "close"),
         ]
-        return headers, body
+        return status_code, reason, headers, body
 
     try:
         from websockets.http11 import Response
@@ -713,19 +844,24 @@ def make_http_handler():
         def process_request_v14(connection, request):
             if _is_ws_upgrade(request.headers):
                 return None
-            peer = getattr(connection, "remote_address", ("?",))[0]
-            print(f"[HTTP] Requete depuis {peer} -> {request.path}")
-            headers, body = _build_response_parts(request.path)
-            return Response(200, "OK", Headers(headers), body)
+            clean_path = str(request.path or "/").split("?")[0]
+            if not clean_path.startswith("/assets/"):
+                peer = getattr(connection, "remote_address", ("?",))[0]
+                print(f"[HTTP] {peer} -> {request.path}")
+            status_code, reason, headers, body = _build_response_parts(request.path)
+            return Response(status_code, reason, Headers(headers), body)
         return process_request_v14
     except Exception:
         import http
         def process_request_legacy(path, request_headers):
             if _is_ws_upgrade(request_headers):
                 return None
-            print(f"[HTTP] Requete HTTP -> {path}")
-            headers, body = _build_response_parts(path)
-            return (http.HTTPStatus.OK, headers, body)
+            clean_path = str(path or "/").split("?")[0]
+            if not clean_path.startswith("/assets/"):
+                print(f"[HTTP] {path}")
+            status_code, _reason, headers, body = _build_response_parts(path)
+            http_status = http.HTTPStatus.OK if status_code == 200 else http.HTTPStatus.NOT_FOUND
+            return (http_status, headers, body)
         return process_request_legacy
 
 class TBM850Bridge:
@@ -749,7 +885,10 @@ class TBM850Bridge:
         self.lvar_grace = {}   # name -> expiry timestamp (anti-flicker apres clic tablette)
         self.lvar_bad_count = 0
         self.lvar_quarantine = set()  # LVars isolees individuellement si hors bornes
+        self.lvar_severe_quarantine = set()  # Ecarts massifs (vrai decalage offset WASM)
         self.lvar_corrupted = False
+        self.lvar_rx_frames = 0
+        self.lvar_last_rx_at = 0.0
         self.mf_client_confirmed = False
         self.mf_pong_ok = False
         self.mf_write_queue = queue.Queue()
@@ -767,6 +906,9 @@ class TBM850Bridge:
         self.last_efis_state = None
         self.last_flaps_pos = None
         self.last_baro_std = None
+        self.engine_lvar_logged = False
+        self.sys_lvar_logged = False
+        self.switch_lvar_logged = False
         # Chronometre ETM synchronise (suivi des H-Events Etm_ClockStart/Stop/Reset)
         self.etm_clock_lock = threading.Lock()
         self.etm_clock_running = False
@@ -1181,41 +1323,50 @@ class TBM850Bridge:
                                 if txt and ("ERR" in txt.upper() or "FAIL" in txt.upper() or "UNKNOWN" in txt.upper()):
                                     print(f"[LVARS RESP] {txt}")
                             self.lvar_resp_event.set()
-                        elif LVAR_REQ_BASE <= req_id < LVAR_REQ_BASE + len(LVAR_WATCHLIST) and len(raw) >= 44:
+                        elif req_id == LVAR_BLOCK_REQ_ID and len(raw) >= 44:
                             if self.lvar_corrupted:
                                 continue
-                            idx = req_id - LVAR_REQ_BASE
-                            val = struct.unpack_from("<f", raw, 40)[0]
-                            if not math.isfinite(val):
-                                continue
-                            name = LVAR_WATCHLIST[idx]
-                            min_allowed = LVAR_MIN_VAL.get(name, 0.0)
-                            max_allowed = LVAR_MAX_VAL.get(name)
-                            if max_allowed is not None and (val < min_allowed - 0.15 or val > max_allowed + 0.15):
-                                if name not in self.lvar_quarantine:
-                                    self.lvar_quarantine.add(name)
-                                    self.lvar_bad_count = len(self.lvar_quarantine)
-                                    print(f"[LVAR SANITY] {name}={val:g} hors bornes [{min_allowed:g}..{max_allowed}] (LVar isolee, {self.lvar_bad_count} au total)", flush=True)
-                                    with self.lvar_lock:
-                                        self.lvar_values.pop(name, None)
-                                # Coupe la lecture globale UNIQUEMENT si >= 3 LVars DISTINCTES sont corrompues (vrai decalage offset WASM)
-                                if self.lvar_bad_count >= 3 and not self.lvar_corrupted:
-                                    self.lvar_corrupted = True
-                                    self.lvars_ready = False
-                                    with self.lvar_lock:
-                                        self.lvar_values.clear()
-                                    print("[LVARS SECURITE] Decalage memoire WASM confirme (>=3 LVars distinctes hors bornes) -> lecture LVars coupee (commandes & PFD/moteur natifs maintenus) !", flush=True)
-                                continue
-                            if name in self.lvar_quarantine:
-                                self.lvar_quarantine.discard(name)
+                            self.lvar_rx_frames += 1
+                            self.lvar_last_rx_at = time.monotonic()
+                            slot_count = min(len(LVAR_WATCHLIST), (len(raw) - 40) // 4)
+                            vals = struct.unpack_from(f"<{slot_count}f", raw, 40)
                             now = time.monotonic()
-                            with self.lvar_lock:
-                                if now < self.lvar_grace.get(name, 0):
+                            for idx, val in enumerate(vals):
+                                if not math.isfinite(val):
                                     continue
-                                prev = self.lvar_values.get(name)
-                                self.lvar_values[name] = val
-                            if name in LOGGED_LVARS and (prev is None or abs(prev - val) > 0.01):
-                                print(f"[LVAR] {name} = {val:g}", flush=True)
+                                name = LVAR_WATCHLIST[idx]
+                                min_allowed = LVAR_MIN_VAL.get(name, 0.0)
+                                max_allowed = LVAR_MAX_VAL.get(name)
+                                if max_allowed is not None and (val < min_allowed - 0.15 or val > max_allowed + 0.15):
+                                    if name not in self.lvar_quarantine:
+                                        self.lvar_quarantine.add(name)
+                                        self.lvar_bad_count = len(self.lvar_quarantine)
+                                        print(f"[LVAR SANITY] {name}={val:g} hors bornes [{min_allowed:g}..{max_allowed}] (LVar isolee, {self.lvar_bad_count} au total)", flush=True)
+                                        with self.lvar_lock:
+                                            self.lvar_values.pop(name, None)
+                                    severe_min = min_allowed - max(50.0, abs(min_allowed) * 2.0)
+                                    severe_max = max_allowed + max(500.0, abs(max_allowed) * 3.0)
+                                    if val < severe_min or val > severe_max:
+                                        self.lvar_severe_quarantine.add(name)
+                                    if len(self.lvar_severe_quarantine) >= 4 and not self.lvar_corrupted:
+                                        self.lvar_corrupted = True
+                                        self.lvars_ready = False
+                                        with self.lvar_lock:
+                                            self.lvar_values.clear()
+                                        bad_list = ", ".join(sorted(self.lvar_severe_quarantine)[:8])
+                                        print(f"[LVARS SECURITE] Decalage memoire WASM confirme ({bad_list}) -> lecture LVars coupee (commandes & PFD/moteur natifs maintenus) !", flush=True)
+                                        break
+                                    continue
+                                if name in self.lvar_quarantine:
+                                    self.lvar_quarantine.discard(name)
+                                    self.lvar_severe_quarantine.discard(name)
+                                with self.lvar_lock:
+                                    if now < self.lvar_grace.get(name, 0):
+                                        continue
+                                    prev = self.lvar_values.get(name)
+                                    self.lvar_values[name] = val
+                                if name in LOGGED_LVARS and (prev is None or abs(prev - val) > 0.01):
+                                    print(f"[LVAR] {name} = {val:g}", flush=True)
 
             # 0) Test sante MobiFlight WASM : MF.Ping -> MF.Pong
             self.mf_pong_event.clear()
@@ -1288,7 +1439,7 @@ class TBM850Bridge:
                 if self.mf_write_queue.empty():
                     return
                 now_w = time.monotonic()
-                if now_w - last_write_ts[0] < 0.08:
+                if now_w - last_write_ts[0] < 0.05:
                     return
                 try:
                     cmd, expr = self.mf_write_queue.get_nowait()
@@ -1308,41 +1459,64 @@ class TBM850Bridge:
                 else:
                     print(f"[WASM ERR {res:#x} -> {chan}] {expr}")
 
-            def register_all_lvars():
+            cd_defs_registered = [False]
+            block_bytes = len(LVAR_WATCHLIST) * 4
+
+            def register_all_lvars(is_retry=False):
                 self.lvar_bad_count = 0
                 self.lvar_quarantine.clear()
+                self.lvar_severe_quarantine.clear()
                 self.lvar_corrupted = False
+                self.engine_lvar_logged = False
+                self.sys_lvar_logged = False
+                self.switch_lvar_logged = False
                 with self.lvar_lock:
                     self.lvar_values.clear()
                 self.lvar_resp_event.clear()
                 send_cmd(R_CMD_ID, "MF.SimVars.Clear", "SimVars.Clear")
-                deadline = time.monotonic() + 0.60
+                deadline = time.monotonic() + (1.20 if is_retry else 0.80)
                 while time.monotonic() < deadline and not self.lvar_resp_event.is_set():
                     pump_once()
                     time.sleep(0.01)
+                if is_retry:
+                    drain_end = time.monotonic() + 0.25
+                    while time.monotonic() < drain_end:
+                        pump_once()
+                        time.sleep(0.01)
 
-                for idx, name in enumerate(LVAR_WATCHLIST):
-                    def_id = LVAR_REQ_BASE + idx
-                    fn_add_def(h_read, def_id, idx * 4, 4, 0.0, SIMCONNECT_UNUSED)
-                    fn_req_cd(
-                        h_read, R_LVARS_ID, def_id, def_id,
-                        SIMCONNECT_CLIENT_DATA_PERIOD_ON_SET, SIMCONNECT_CLIENT_DATA_FLAG_DEFAULT,
-                        0, 0, 0,
-                    )
+                for name in LVAR_WATCHLIST:
                     self.lvar_resp_event.clear()
                     unit = LVAR_UNITS.get(name, "number")
                     send_cmd(R_CMD_ID, f"MF.SimVars.Add.(L:{name}, {unit})", f"AddLVar:{name}")
-                    step_end = time.monotonic() + 0.08
+                    step_end = time.monotonic() + 0.10
                     while time.monotonic() < step_end:
                         pump_once()
                         if self.lvar_resp_event.is_set():
                             break
                         time.sleep(0.005)
 
-            register_all_lvars()
+                # Laisse MobiFlight peupler le buffer avant la premiere lecture atomique du bloc complet
+                settle_end = time.monotonic() + 0.30
+                while time.monotonic() < settle_end:
+                    pump_once()
+                    time.sleep(0.01)
+
+                # 1 seule definition + 1 seule requete atomique VISUAL_FRAME (interval=2 => ~15-30 Hz, jamais figee !)
+                if not cd_defs_registered[0]:
+                    fn_add_def(h_read, LVAR_BLOCK_DEF_ID, 0, block_bytes, 0.0, SIMCONNECT_UNUSED)
+                    record_send("AddDef:LVAR_BLOCK")
+                    fn_req_cd(
+                        h_read, R_LVARS_ID, LVAR_BLOCK_REQ_ID, LVAR_BLOCK_DEF_ID,
+                        SIMCONNECT_CLIENT_DATA_PERIOD_VISUAL_FRAME, SIMCONNECT_CLIENT_DATA_FLAG_DEFAULT,
+                        0, 2, 0,
+                    )
+                    record_send("Req:LVAR_BLOCK")
+                    cd_defs_registered[0] = True
+
+            register_all_lvars(is_retry=False)
             if not self.lvar_corrupted:
                 self.lvars_ready = True
-                print(f"[LVARS OK] Synchro Sim -> Tablette active ({len(LVAR_WATCHLIST)} LVars enregistrees)", flush=True)
+                print(f"[LVARS OK] Synchro Sim -> Tablette active ({len(LVAR_WATCHLIST)} LVars, bloc atomique {block_bytes}o VISUAL_FRAME)", flush=True)
 
             # Bilan apres reception initiale + 1 retry si 0 LVar recue (pont lance avant chargement avion)
             summary_at = time.monotonic() + 2.0
@@ -1353,16 +1527,18 @@ class TBM850Bridge:
                 pump_once()
                 if not summary_done and time.monotonic() >= summary_at:
                     cnt = self.lvar_received_count()
-                    if cnt == 0 and not retried:
+                    if cnt == 0 and not retried and not self.lvar_corrupted:
                         retried = True
                         print("[LVARS] 0 LVar recue apres 2s -> nouvelle tentative d'enregistrement...")
-                        register_all_lvars()
+                        register_all_lvars(is_retry=True)
                         summary_at = time.monotonic() + 2.5
                     else:
                         summary_done = True
                         got = set(self.lvar_keys())
                         missing = [n for n in LVAR_WATCHLIST if n not in got]
                         print(f"[LVARS BILAN] Recues: {cnt}/{len(LVAR_WATCHLIST)} (MF.Pong={'OUI' if self.mf_pong_ok else 'NON'})")
+                        if self.lvar_quarantine:
+                            print(f"[LVARS ISOLEES] {', '.join(sorted(self.lvar_quarantine))}")
                         if missing:
                             print(f"[LVARS MANQUANTES] {', '.join(missing[:12])}{' ...' if len(missing) > 12 else ''}")
                         parts = []
@@ -1389,7 +1565,7 @@ class TBM850Bridge:
                     l_val = float(m_lvar.group(1))
                     l_name = m_lvar.group(2)
                     if l_name in LVAR_WATCHLIST:
-                        grace_sec = 1.2 if l_name in ("var_pressurizationGoal", "var_pressurizationClimbRate") else 0.6
+                        grace_sec = 1.0 if l_name in ("var_pressurizationGoal", "var_pressurizationClimbRate") else 0.4
                         with self.lvar_lock:
                             self.lvar_values[l_name] = l_val
                             self.lvar_grace[l_name] = time.monotonic() + grace_sec
@@ -1570,9 +1746,22 @@ class TBM850Bridge:
             xpdr_str = f"{xpdr_raw:04d}"[-4:]
         wing_light = bool(g("LIGHT_WING", 0))
 
-        # Bus electrique (SimConnect natif — immunise contre tout decalage LVar)
-        bus_volts = float(g("ELECTRICAL_MAIN_BUS_VOLTAGE", 0))
-        battery_amps = float(g("ELECTRICAL_BATTERY_LOAD", 0))
+        # Bus electrique : priorite aux LVars corrigees Black Square + repli SimConnect natif
+        bus_volts_native = float(g("ELECTRICAL_MAIN_BUS_VOLTAGE", 0))
+        battery_amps_native = float(g("ELECTRICAL_BATTERY_LOAD", 0))
+        bus_volts = bus_volts_native
+        battery_amps = battery_amps_native
+        used_sys_lvars = []
+        if has_lv("var_correctedBusVolts"):
+            bus_lv = float(lv("var_correctedBusVolts", 0.0))
+            if bus_lv > 0.2 or bus_volts_native <= 1.0:
+                bus_volts = bus_lv
+                used_sys_lvars.append("BUS_V")
+        if has_lv("var_correctedBatteryLoad"):
+            bat_lv = float(lv("var_correctedBatteryLoad", 0.0))
+            if abs(bat_lv) > 0.2 or abs(battery_amps_native) <= 1.0:
+                battery_amps = bat_lv
+                used_sys_lvars.append("BAT_A")
         avionics_bus_volts = float(g("ELECTRICAL_AVIONICS_BUS_VOLTAGE", -1))
         avionics_master = bool(g("AVIONICS_MASTER_SWITCH", 0))
         circuit_avionics = bool(g("CIRCUIT_AVIONICS_ON", 0))
@@ -1697,16 +1886,74 @@ class TBM850Bridge:
             efis_payload["ehsiSource"] = src_label
             print(f"[CDI] source={src_label} (GPS_DRIVES_NAV1={int(gps_drives_nav1)}, AUTOPILOT_NAV_SELECTED={nav_selected}, EFIS_NavigationSource={efis_nav_src})")
 
-        # Moteur PT6A-66D (SimConnect natif — valeurs fluides, fiables et stables)
-        tq_pct = round(float(g("TURB_ENG_MAX_TORQUE_PERCENT:1", 0)), 1)
+        # Moteur PT6A-66D : priorite aux LVars officielles Black Square (avec garde anti-zero & repli SimConnect natif)
+        tq_pct_native = round(float(g("TURB_ENG_MAX_TORQUE_PERCENT:1", 0)), 1)
         tq_ft_lbs_raw = float(g("TURB_ENG_FREE_TURBINE_TORQUE:1", 0))
-        tq_ft_lbs = round(tq_ft_lbs_raw) if tq_ft_lbs_raw > 0.5 else (round(tq_pct * 18.38) if tq_pct > 0.5 else 0)
-        itt_c = rankine_to_c(g("TURB_ENG_ITT:1", 527.67), 20)
-        ng_pct = round(float(g("TURB_ENG_N1:1", 0)), 1)
-        fuel_flow = round(float(g("ENG_FUEL_FLOW_GPH:1", 0)), 1)
-        fuel_press = round(float(g("GENERAL_ENG_FUEL_PRESSURE:1", 0)), 1)
+        tq_ft_lbs_native = round(tq_ft_lbs_raw) if tq_ft_lbs_raw > 0.5 else (round(tq_pct_native * 18.38) if tq_pct_native > 0.5 else 0)
+        itt_native_c = rankine_to_c(g("TURB_ENG_ITT:1", 527.67), 20)
+        ng_native = round(float(g("TURB_ENG_N1:1", 0)), 1)
+        ff_native = round(float(g("ENG_FUEL_FLOW_GPH:1", 0)), 1)
+        fp_native = round(float(g("GENERAL_ENG_FUEL_PRESSURE:1", 0)), 1)
         oil_press = round(float(g("ENG_OIL_PRESSURE:1", 0)))
-        oil_temp = rankine_to_c(g("ENG_OIL_TEMPERATURE:1", 527.67), 20)
+        oil_native_c = rankine_to_c(g("ENG_OIL_TEMPERATURE:1", 527.67), 20)
+
+        tq_pct = tq_pct_native
+        tq_ft_lbs = tq_ft_lbs_native
+        itt_c = itt_native_c
+        ng_pct = ng_native
+        fuel_flow = ff_native
+        fuel_press = fp_native
+        oil_temp = oil_native_c
+        used_eng_lvars = []
+
+        if has_lv("BKSQ_TBM_TQ"):
+            tq_lv = float(lv("BKSQ_TBM_TQ", 0.0))
+            if abs(tq_lv) > 0.5 or (tq_pct_native <= 2.0 and abs(tq_ft_lbs_native) <= 35):
+                tq_pos = max(0.0, tq_lv)
+                tq_ft_lbs = round(tq_pos)
+                tq_pct = round(tq_pos / 18.38, 1)
+                used_eng_lvars.append("TQ")
+        if has_lv("BKSQ_TBM_ITT"):
+            itt_lv = float(lv("BKSQ_TBM_ITT", 0.0))
+            if abs(itt_lv) > 0.5 or (ng_native <= 5.0 and abs(itt_native_c) <= 5):
+                itt_c = round(itt_lv)
+                used_eng_lvars.append("ITT")
+        if has_lv("BKSQ_TBM_NG"):
+            ng_lv = float(lv("BKSQ_TBM_NG", 0.0))
+            if ng_lv > 0.5 or ng_native <= 2.0:
+                ng_pct = round(ng_lv, 1)
+                used_eng_lvars.append("NG")
+        if has_lv("BKSQ_TBM_FuelFlow"):
+            ff_lv = float(lv("BKSQ_TBM_FuelFlow", 0.0))
+            if ff_lv > 0.1 or ff_native <= 1.0:
+                fuel_flow = round(ff_lv, 1)
+                used_eng_lvars.append("FF")
+        if has_lv("BKSQ_TBM_FUELPRESSURE"):
+            fp_raw = float(lv("BKSQ_TBM_FUELPRESSURE", 0.0))
+            fp_lv = fp_raw / 6894.757 if fp_raw > 200.0 else fp_raw
+            if fp_lv > 0.1 or fp_native <= 1.0:
+                fuel_press = round(fp_lv, 1)
+                used_eng_lvars.append("FP")
+        if has_lv("BKSQ_TBM_OILTEMPERATURE"):
+            oil_raw = float(lv("BKSQ_TBM_OILTEMPERATURE", 0.0))
+            # Black Square renvoie souvent la temperature d'huile en Kelvin (ex: 337.9 K -> 64.7 C) si unit="number"
+            oil_lv_c = (oil_raw - 273.15) if oil_raw > 180.0 else oil_raw
+            if abs(oil_raw) > 0.5 or ng_native <= 5.0:
+                oil_temp = round(oil_lv_c)
+                used_eng_lvars.append("OIL")
+
+        if used_eng_lvars and not self.engine_lvar_logged:
+            self.engine_lvar_logged = True
+            oil_raw_txt = f"{lv('BKSQ_TBM_OILTEMPERATURE', 0.0):.1f}raw" if "OIL" in used_eng_lvars else "natif"
+            fp_raw_txt = f"{lv('BKSQ_TBM_FUELPRESSURE', 0.0):.0f}raw" if "FP" in used_eng_lvars else "natif"
+            print(
+                f"[ENGINE LVAR] Actifs={','.join(used_eng_lvars)} | "
+                f"TQ={tq_pct:.1f}%/{tq_ft_lbs}lb (nat:{tq_pct_native:.1f}%) "
+                f"ITT={itt_c}C (nat:{itt_native_c}C) NG={ng_pct:.1f}% (nat:{ng_native:.1f}%) "
+                f"FF={fuel_flow:.1f} (nat:{ff_native:.1f}) FP={fuel_press:.1f} ({fp_raw_txt}, nat:{fp_native:.1f}) "
+                f"OIL={oil_temp}C ({oil_raw_txt}, nat:{oil_native_c}C)",
+                flush=True,
+            )
         fuel_sel_raw = int(g("FUEL_TANK_SELECTOR:1", -1))
         fuel_tank_map = {
             0: "OFF",
@@ -1746,53 +1993,75 @@ class TBM850Bridge:
             "fuelLeftGal": round(float(g("FUEL_TANK_LEFT_MAIN_QUANTITY", 0)), 1),
             "fuelRightGal": round(float(g("FUEL_TANK_RIGHT_MAIN_QUANTITY", 0)), 1),
             "reverseThrust": throttle_pos < -1.0,
-            "starter": starter_sim or (has_lv("BKSQ_StarterSwitch") and lv("BKSQ_StarterSwitch", 0) > 0.5),
+            "starter": (lv("BKSQ_StarterSwitch", 0) > 0.5) if has_lv("BKSQ_StarterSwitch") else starter_sim,
             "etmClockRunning": etm_running,
             "etmClockSec": etm_sec,
         }
         if fuel_tank is not None:
             engine_payload["fuelTank"] = fuel_tank
-        ign_lv = int(max(0, min(2, round(lv("BKSQ_IgnitionSwitch", 0))))) if has_lv("BKSQ_IgnitionSwitch") else 0
-        if ign_lv > 0:
-            engine_payload["ignition"] = ign_lv
+        if has_lv("BKSQ_IgnitionSwitch"):
+            engine_payload["ignition"] = int(max(0, min(2, round(lv("BKSQ_IgnitionSwitch", 0)))))
         elif ign_ex1 > 0:
             engine_payload["ignition"] = ign_ex1
         elif is_igniting:
             engine_payload["ignition"] = 2 if not starter_sim else 1
-        elif has_lv("BKSQ_IgnitionSwitch"):
-            engine_payload["ignition"] = 0
         if has_lv("BKSQ_ConditionLever"):
             engine_payload["conditionLever"] = int(max(0, min(2, round(lv("BKSQ_ConditionLever", 0)))))
         if has_lv("var_850Mode"):
             engine_payload["mode850"] = lv("var_850Mode", 0) > 0.5
-        pump_lv = int(max(0, min(2, round(lv("BKSQ_fuelPumpSwitch", 0))))) if has_lv("BKSQ_fuelPumpSwitch") else 0
-        if pump_lv > 0:
-            engine_payload["auxBoostPump"] = pump_lv
+        if has_lv("BKSQ_fuelPumpSwitch"):
+            engine_payload["auxBoostPump"] = int(max(0, min(2, round(lv("BKSQ_fuelPumpSwitch", 0)))))
         elif pump_sim:
             engine_payload["auxBoostPump"] = 1
-        elif has_lv("BKSQ_fuelPumpSwitch"):
-            engine_payload["auxBoostPump"] = 0
         has_auto_fuel_circuit = ("CIRCUIT_SWITCH_ON:40" in fast_snap) or ("CIRCUIT_ON:40" in fast_snap)
         auto_fuel_circuit_on = bool(
             fast_snap.get("CIRCUIT_SWITCH_ON:40", 0) > 0.5
             or fast_snap.get("CIRCUIT_ON:40", 0) > 0.5
         )
+        # Circuit 40 = autorite systeme dans Black Square TBM 850 (var_AutoFuelSelectorSwitch peut rester a 0 en mode AUTO)
         if has_auto_fuel_circuit:
-            engine_payload["autoFuelSelector"] = auto_fuel_circuit_on or (
-                has_lv("var_AutoFuelSelectorSwitch") and lv("var_AutoFuelSelectorSwitch", 0) > 0.5
-            )
+            engine_payload["autoFuelSelector"] = auto_fuel_circuit_on
         elif has_lv("var_AutoFuelSelectorSwitch"):
             engine_payload["autoFuelSelector"] = lv("var_AutoFuelSelectorSwitch", 0) > 0.5
         if has_lv("var_EtmMode"):
             engine_payload["etmMode"] = int(max(0, min(3, round(lv("var_EtmMode", 0)))))
 
-        # Pressurisation, ECS & Oxygene (LVar var_pressurizationGoal en pieds prioritaire, sinon SimConnect natif)
-        cab_alt = round(float(g("PRESSURIZATION_CABIN_ALTITUDE", 0)))
-        cab_diff = round(float(g("PRESSURIZATION_PRESSURE_DIFFERENTIAL", 0)), 1)
+        # Pressurisation, ECS & Oxygene : LVars Black Square prioritaires + repli SimConnect natif
+        cab_alt_native = round(float(g("PRESSURIZATION_CABIN_ALTITUDE", 0)))
+        cab_diff_native = round(float(g("PRESSURIZATION_PRESSURE_DIFFERENTIAL", 0)), 1)
+        cab_alt = cab_alt_native
+        cab_diff = cab_diff_native
+        cab_rate_native = round(float(g("PRESSURIZATION_CABIN_ALTITUDE_RATE", 0)))
+        cab_rate = cab_rate_native
+        if has_lv("var_cabinPressurizationAltitude"):
+            cab_alt_lv = float(lv("var_cabinPressurizationAltitude", 0.0))
+            if abs(cab_alt_lv) > 5.0 or abs(cab_alt_native) <= 50:
+                cab_alt = round(cab_alt_lv)
+                used_sys_lvars.append("CAB_ALT")
+        if has_lv("var_cabinPressureDifferential"):
+            cab_diff_raw = float(lv("var_cabinPressureDifferential", 0.0))
+            # Black Square renvoie souvent la pression differentielle en Pascals (ex: 29120.8 Pa -> 4.2 PSI)
+            cab_diff_lv = cab_diff_raw / 6894.757 if abs(cab_diff_raw) > 50.0 else cab_diff_raw
+            if abs(cab_diff_lv) > 0.05 or abs(cab_diff_native) <= 0.2:
+                cab_diff = round(cab_diff_lv, 1)
+                used_sys_lvars.append("CAB_DIFF")
+        if has_lv("var_cabinClimbRate"):
+            cab_rate_lv = float(lv("var_cabinClimbRate", 0.0))
+            if abs(cab_rate_lv) > 5.0 or abs(cab_rate_native) <= 25:
+                cab_rate = round(cab_rate_lv)
+                used_sys_lvars.append("CAB_FPM")
+        if used_sys_lvars and not self.sys_lvar_logged:
+            self.sys_lvar_logged = True
+            print(
+                f"[SYS LVAR] Actifs={','.join(used_sys_lvars)} | "
+                f"BUS={bus_volts:.1f}V (nat:{bus_volts_native:.1f}V) BAT={battery_amps:.0f}A (nat:{battery_amps_native:.0f}A) "
+                f"CAB={cab_alt}ft (nat:{cab_alt_native}ft) DIFF={cab_diff:.1f}PSI (nat:{cab_diff_native:.1f}PSI) "
+                f"RATE={cab_rate}fpm (nat:{cab_rate_native}fpm)",
+                flush=True,
+            )
         cab_goal = round(float(g("PRESSURIZATION_CABIN_ALTITUDE_GOAL", 8000)))
         if has_lv("var_pressurizationGoal"):
             cab_goal = int(round(lv("var_pressurizationGoal", cab_goal)))
-        cab_rate = round(float(g("PRESSURIZATION_CABIN_ALTITUDE_RATE", 0)))
         cabin_payload = {
             "pressurizationAlt": cab_alt,
             "pressurizationDiffPsi": cab_diff,
@@ -1809,13 +2078,12 @@ class TBM850Bridge:
             cabin_payload["pilotOxygenMask"] = lv("var_pilotOxygen", 0) > 0.5
         if has_lv("var_oxygenPressure"):
             cabin_payload["oxygenPressurePsi"] = int(round(lv("var_oxygenPressure", 0)))
-        bleed_lv = lv("var_bleedState", 0) if has_lv("var_bleedState") else 0.0
         bleed_ctrl = int(round(float(g("BLEED_AIR_SOURCE_CONTROL:1", 0))))
-        if bleed_lv > 0.5:
-            cabin_payload["bleedAir"] = int(max(0, min(2, round(bleed_lv))))
+        if has_lv("var_bleedState"):
+            cabin_payload["bleedAir"] = int(max(0, min(2, round(lv("var_bleedState", 0)))))
         elif cab_diff > 0.15 and bleed_ctrl != 1:
             cabin_payload["bleedAir"] = 1
-        elif bleed_ctrl == 1 or has_lv("var_bleedState"):
+        elif bleed_ctrl == 1:
             cabin_payload["bleedAir"] = 0
         if has_lv("var_airconState"):
             cabin_payload["airCond"] = int(max(0, min(2, round(lv("var_airconState", 0)))))
@@ -1824,9 +2092,16 @@ class TBM850Bridge:
         if has_lv("var_AirFlowSelectorKnob"):
             cabin_payload["airFlowSelector"] = int(round(lv("var_AirFlowSelectorKnob", 25)))
         if has_lv("var_CabinTemperatureKnob"):
-            cab_knob = int(round(lv("var_CabinTemperatureKnob", 11)))
-            cabin_payload["cabinTempKnob"] = cab_knob
-            cabin_payload["cabinTempC"] = round(15.0 + max(0, min(20, cab_knob)) * 0.5, 1)
+            cab_knob_raw = float(lv("var_CabinTemperatureKnob", 72.0))
+            if cab_knob_raw >= 40.0:
+                cab_knob_f = int(round(max(60.0, min(80.0, cab_knob_raw))))
+                cabin_payload["cabinTempKnob"] = cab_knob_f - 60
+                cabin_payload["cabinTempC"] = round((cab_knob_f - 32.0) * 5.0 / 9.0, 1)
+            else:
+                cab_knob = int(max(0, min(20, round(cab_knob_raw))))
+                cab_knob_f = 60 + cab_knob
+                cabin_payload["cabinTempKnob"] = cab_knob
+                cabin_payload["cabinTempC"] = round((cab_knob_f - 32.0) * 5.0 / 9.0, 1)
         if has_lv("var_CabinTempUnitMode"):
             cabin_payload["cabinTempFahrenheit"] = lv("var_CabinTempUnitMode", 0) > 0.5
         if has_lv("var_PressurizationDump"):
@@ -1838,19 +2113,18 @@ class TBM850Bridge:
         if has_lv("XMLVAR_Cabin_Air_3_Position"):
             cabin_payload["emergRamAirPull"] = lv("XMLVAR_Cabin_Air_3_Position", 0) > 50.0
 
-        # Master Warning / Master Caution (LVars _readonly + latching Black Square)
+        # Master Warning / Master Caution (Black Square : _EM_readonly = voyant reel ; *Latching : 0=OFF, 1=ON, 2=ACK/RESET)
+        # Note : _EM_readonly peut valoir 0 entre deux clignotements alors que *Latching == 1 (actif).
         if has_lv("var_MasterWarning_EM_readonly") or has_lv("var_masterWarningLatching"):
-            master_warn = (
-                lv("var_MasterWarning_EM_readonly", 0) > 0.5
-                or lv("var_masterWarningLatching", 0) > 0.5
-            )
+            mw_em = lv("var_MasterWarning_EM_readonly", 0) > 0.5 if has_lv("var_MasterWarning_EM_readonly") else False
+            mw_lat = abs(lv("var_masterWarningLatching", 0) - 1.0) < 0.25 if has_lv("var_masterWarningLatching") else False
+            master_warn = mw_em or mw_lat
         else:
             master_warn = itt_c > 850 or tq_pct > 121.4 or cab_diff > 6.25
         if has_lv("var_MasterCaution_EM_readonly") or has_lv("var_masterCautionLatching"):
-            master_caut = (
-                lv("var_MasterCaution_EM_readonly", 0) > 0.5
-                or lv("var_masterCautionLatching", 0) > 0.5
-            )
+            mc_em = lv("var_MasterCaution_EM_readonly", 0) > 0.5 if has_lv("var_MasterCaution_EM_readonly") else False
+            mc_lat = abs(lv("var_masterCautionLatching", 0) - 1.0) < 0.25 if has_lv("var_masterCautionLatching") else False
+            master_caut = mc_em or mc_lat
         else:
             master_caut = (has_bus_power and 0.5 < bus_volts < 23.5) or (ng_pct > 52 and oil_press < 60)
         warnings_payload = {
@@ -1871,48 +2145,73 @@ class TBM850Bridge:
             "radioMaster": radio_master,
         }
         if has_lv("var_crashbar"):
-            elec_payload["crashBarUp"] = (lv("var_crashbar", 0) > 0.5) or has_bus_power or ext_pwr_on or bat_master_on
-        src_lv = int(max(0, min(2, round(lv("BKSQ_SourceSwitch", 0))))) if has_lv("BKSQ_SourceSwitch") else 0
-        if src_lv > 0:
-            elec_payload["sourceSwitch"] = src_lv
+            elec_payload["crashBarUp"] = lv("var_crashbar", 0) > 0.5
+        if has_lv("BKSQ_SourceSwitch"):
+            elec_payload["sourceSwitch"] = int(max(0, min(2, round(lv("BKSQ_SourceSwitch", 0)))))
         elif ext_pwr_on:
             elec_payload["sourceSwitch"] = 2
         elif bat_master_on or has_bus_power:
             elec_payload["sourceSwitch"] = 1
-        elif has_lv("BKSQ_SourceSwitch"):
-            elec_payload["sourceSwitch"] = 0
-        gen_lv = int(max(0, min(2, round(lv("BKSQ_GeneratorSwitch", 0))))) if has_lv("BKSQ_GeneratorSwitch") else 0
-        if gen_lv > 0:
-            elec_payload["generatorSwitch"] = gen_lv
+        if has_lv("BKSQ_GeneratorSwitch"):
+            elec_payload["generatorSwitch"] = int(max(0, min(2, round(lv("BKSQ_GeneratorSwitch", 0)))))
         elif gen_active or gen_sw_sim:
             elec_payload["generatorSwitch"] = 1
-        elif has_lv("BKSQ_GeneratorSwitch"):
-            elec_payload["generatorSwitch"] = 0
         if has_lv("var_EssentialBusTieCover"):
             elec_payload["essentialBusCoverOpen"] = lv("var_EssentialBusTieCover", 0) > 0.5
         if has_lv("var_EssentialBusTieSwitch"):
             elec_payload["essentialBusTieEmer"] = lv("var_EssentialBusTieSwitch", 0) > 0.5
 
-        # De-Ice / Anti-Ice / Inertial Separator (LVar + SimVar native combinees)
+        # De-Ice / Anti-Ice / Inertial Separator : LVars Black Square prioritaires (pas de OR avec SimVar native)
         pitot_l_sim = bool(g("PITOT_HEAT_SWITCH:1", 0) > 0.5)
         pitot_r_sim = bool(g("PITOT_HEAT_SWITCH:2", 0) > 0.5)
         pitot_global = bool(g("PITOT_HEAT", 0) > 0.5)
-        pitot_l_lv = has_lv("var_PitotHeat_L") and lv("var_PitotHeat_L", 0) > 0.5
-        pitot_r_lv = has_lv("var_PitotHeat_R") and lv("var_PitotHeat_R", 0) > 0.5
-        pitot1_on = pitot_l_lv or pitot_l_sim or (pitot_global and not pitot_r_sim and not pitot_r_lv)
-        pitot2_on = pitot_r_lv or pitot_r_sim or (pitot_global and not pitot_l_sim and not pitot_l_lv)
+        eng_anti_ice_sim = bool(g("ENG_ANTI_ICE:1", 0) > 0.5)
+        if has_lv("var_PitotHeat_L"):
+            pitot1_on = lv("var_PitotHeat_L", 0) > 0.5
+        else:
+            pitot1_on = pitot_l_sim or (pitot_global and not pitot_r_sim)
+        if has_lv("var_PitotHeat_R"):
+            pitot2_on = lv("var_PitotHeat_R", 0) > 0.5
+        else:
+            pitot2_on = pitot_r_sim or (pitot_global and not pitot_l_sim)
+        if has_lv("var_airframeDeice"):
+            airframe_deice_on = lv("var_airframeDeice", 0) > 0.5
+        elif has_lv("AirframeDeiceSwitch"):
+            airframe_deice_on = lv("AirframeDeiceSwitch", 0) > 0.5
+        else:
+            airframe_deice_on = bool(g("STRUCTURAL_DEICE_SWITCH", 0) > 0.5)
+        if has_lv("DEICE_Propeller_1"):
+            prop_deice_on = lv("DEICE_Propeller_1", 0) > 0.5
+        else:
+            prop_deice_on = bool(g("PROP_DEICE_SWITCH:1", 0) > 0.5)
+        if has_lv("var_InertialSeparatorSwitch"):
+            inert_sep_on = lv("var_InertialSeparatorSwitch", 0) > 0.5
+        else:
+            inert_sep_on = eng_anti_ice_sim
         deice_payload = {
-            "airframeDeice": (has_lv("var_airframeDeice") and lv("var_airframeDeice", 0) > 0.5) or bool(g("STRUCTURAL_DEICE_SWITCH", 0) > 0.5),
-            "propDeice": (has_lv("DEICE_Propeller_1") and lv("DEICE_Propeller_1", 0) > 0.5) or bool(g("PROP_DEICE_SWITCH:1", 0) > 0.5),
+            "airframeDeice": airframe_deice_on,
+            "propDeice": prop_deice_on,
             "pitot1": pitot1_on,
             "pitot2Stall": pitot2_on,
-            "inertialSep": (has_lv("var_InertialSeparatorSwitch") and lv("var_InertialSeparatorSwitch", 0) > 0.5) or bool(g("ENG_ANTI_ICE:1", 0) > 0.5),
+            "inertialSep": inert_sep_on,
             "iceLight": wing_light,
         }
         if has_lv("var_windshieldHeatSwitch_L"):
             deice_payload["windshieldL"] = lv("var_windshieldHeatSwitch_L", 0) > 0.5
         if has_lv("var_windshieldHeatSwitch_R"):
             deice_payload["windshieldR"] = lv("var_windshieldHeatSwitch_R", 0) > 0.5
+        if not self.switch_lvar_logged and any(
+            has_lv(k) for k in ("var_InertialSeparatorSwitch", "var_bleedState", "var_PitotHeat_L", "BKSQ_SourceSwitch")
+        ):
+            self.switch_lvar_logged = True
+            print(
+                f"[SWITCH LVAR] INERT_SEP={int(inert_sep_on)} (nat_ANTI_ICE={int(eng_anti_ice_sim)}) "
+                f"BLEED={cabin_payload.get('bleedAir', 'N/D')} "
+                f"PITOT1={int(pitot1_on)} PITOT2={int(pitot2_on)} "
+                f"SRC={elec_payload.get('sourceSwitch', 'N/D')} GEN={elec_payload.get('generatorSwitch', 'N/D')} "
+                f"PUMP={engine_payload.get('auxBoostPump', 'N/D')} AUTO_SEL={engine_payload.get('autoFuelSelector', 'N/D')}",
+                flush=True,
+            )
 
         # Pilote automatique KFC 325 / KAS 297B
         ap_payload = {
@@ -2014,10 +2313,10 @@ class TBM850Bridge:
                 "adfId": bool(g("ADF_SOUND:1", 0) > 0.5),
                 "dmeId": bool(g("DME_SOUND", 0) > 0.5),
                 "mkrMute": not bool(g("MARKER_SOUND", 1) > 0.5),
-                "com1Vol": int(max(0, min(100, round(float(g("COM_VOLUME:1", 80)))))),
-                "com2Vol": int(max(0, min(100, round(float(g("COM_VOLUME:2", 75)))))),
-                "nav1Vol": int(max(0, min(100, round(float(g("NAV_VOLUME:1", 70)))))),
-                "nav2Vol": int(max(0, min(100, round(float(g("NAV_VOLUME:2", 70)))))),
+                "com1Volume": int(max(0, min(100, round(float(g("COM_VOLUME:1", 80)))))),
+                "com2Volume": int(max(0, min(100, round(float(g("COM_VOLUME:2", 75)))))),
+                "nav1Volume": int(max(0, min(100, round(float(g("NAV_VOLUME:1", 70)))))),
+                "nav2Volume": int(max(0, min(100, round(float(g("NAV_VOLUME:2", 70)))))),
                 "gpsCdiMode": "GPS" if gps_drives_nav1 else "VLOC",
             },
         }
@@ -2161,6 +2460,8 @@ def sim_worker():
     next_poll = 0.0
     last_body_json = None
     last_push_at = 0.0
+    last_live_log_at = time.monotonic()
+    last_rx_frames = 0
     while True:
         bridge._drain_commands()
         now = time.monotonic()
@@ -2177,6 +2478,24 @@ def sim_worker():
                         latest_telemetry_json = payload
                     if main_loop is not None and telemetry_async_event is not None:
                         main_loop.call_soon_threadsafe(telemetry_async_event.set)
+                if now - last_live_log_at >= 5.0:
+                    dt = max(0.1, now - last_live_log_at)
+                    rx_now = bridge.lvar_rx_frames
+                    rx_rate = (rx_now - last_rx_frames) / dt
+                    last_rx_frames = rx_now
+                    last_live_log_at = now
+                    d_out = data["data"]
+                    e_out = d_out["engine"]
+                    c_out = d_out["cabin"]
+                    w_out = d_out["warnings"]
+                    print(
+                        f"[LIVE] lvars={data['lvarsCount']}/{len(LVAR_WATCHLIST)} rx={rx_rate:.1f}/s | "
+                        f"TQ={e_out['torquePercent']:.1f}% ITT={e_out['ittCelsius']}C NG={e_out['ngPercent']:.1f}% "
+                        f"FP={e_out['fuelPressurePsi']:.1f} OIL={e_out['oilTempCelsius']}C | "
+                        f"CAB={c_out['pressurizationAlt']}ft DIFF={c_out['pressurizationDiffPsi']:.1f}PSI | "
+                        f"INERT={int(d_out['deice']['inertialSep'])} MW={int(w_out['masterWarning'])} MC={int(w_out['masterCaution'])}",
+                        flush=True,
+                    )
             except Exception as e:
                 print(f"[Telemetry] Erreur: {e}")
             next_poll = time.monotonic() + POLL_INTERVAL_SEC
@@ -2266,7 +2585,15 @@ async def main():
     print(f"  IP a saisir sur la tablette : {ip}")
     if len(ips) > 1:
         print(f"  Autres IP detectees sur PC  : {', '.join(ips[1:])}")
-    if ssl_ctx:
+    if has_local_web_app():
+        print("  Application locale integree : ACTIVE (dossier web/)")
+        if ssl_ctx:
+            print(f"  Ouvrez sur tablette / PC (HTTP, simple)  : http://{ip}:{WS_PORT}")
+            print(f"  Ouvrez sur tablette / PC (HTTPS, PWA)    : https://{ip}:{PORT}")
+            print("  (En HTTPS, acceptez le certificat local une premiere fois.)")
+        else:
+            print(f"  Ouvrez sur tablette / PC : http://{ip}:{PORT}")
+    elif ssl_ctx:
         print(f"  Mode recommande (WSS)  : port {PORT} (HTTPS)")
         print(f"  Mode secours (WS)      : port {WS_PORT} (sans certificat)")
         print(f"  1re fois sur tablette  : ouvrez https://{ip}:{PORT}")
@@ -2326,7 +2653,7 @@ if __name__ == "__main__":
 `;
 
 export const MSFS_BRIDGE_BAT = `@echo off
-title Android Remote Cockpit (TBM 850) - Bridge v3.12 MSFS 2024 (WSS + WS)
+title Android Remote Cockpit (TBM 850) - Bridge v3.13 MSFS 2024 (Local App + WSS/WS)
 cd /d "%~dp0"
 
 echo Verification du pont precedent sur les ports 8765/8766...
@@ -2352,7 +2679,7 @@ powershell -NoProfile -Command "Start-Process netsh -ArgumentList 'advfirewall',
 echo Verification des dependances Python...
 python -m pip install -q SimConnect websockets cryptography
 echo.
-echo Demarrage du pont TBM 850 v3.12 (WSS port 8765 + WS secours port 8766)...
+echo Demarrage du pont TBM 850 v3.13 (Application locale + ports 8765/8766)...
 python tbm850_bridge.py
 echo.
 pause

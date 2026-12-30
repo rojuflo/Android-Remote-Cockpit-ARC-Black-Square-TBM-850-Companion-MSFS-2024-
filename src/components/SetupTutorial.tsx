@@ -66,7 +66,7 @@ export const SetupTutorial: React.FC<SetupTutorialProps> = ({ onDownload, onFocu
       {
         id: 'files',
         number: 3,
-        title: tr('Placer les 2 fichiers du pont v3.12 sur le PC', 'Place both v3.12 bridge files on PC'),
+        title: tr('Placer les 2 fichiers du pont v3.13 sur le PC', 'Place both v3.13 bridge files on PC'),
         duration: '30 sec',
         whereType: 'pc',
         whereLabel: tr('SUR LE PC WINDOWS', 'ON WINDOWS PC'),
@@ -416,7 +416,7 @@ export const SetupTutorial: React.FC<SetupTutorialProps> = ({ onDownload, onFocu
                             </li>
                             <li>
                               {tr('Ouvrez cette page sur le PC et téléchargez les ', 'Open this page on the PC and download both ')}
-                              <strong className="text-slate-100">{tr('2 fichiers v3.12', 'v3.12 files')}</strong>{' '}
+                              <strong className="text-slate-100">{tr('2 fichiers v3.13', 'v3.13 files')}</strong>{' '}
                               {tr('dans ce même dossier :', 'into that same folder:')}
                             </li>
                           </ol>
